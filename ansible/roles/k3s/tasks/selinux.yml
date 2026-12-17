@@ -1,0 +1,21 @@
+- name: Download the signing key
+  ansible.builtin.get_url:
+    url: https://rpm.rancher.io/public.key
+    dest: /etc/pki/rpm-gpg/rancher.asc
+    checksum: "sha256:{{ k3s_selinux_key_sha256 }}"
+    mode: "0644"
+
+- name: Trust the signing key
+  ansible.builtin.rpm_key:
+    key: /etc/pki/rpm-gpg/rancher.asc
+
+- name: Download the policy
+  ansible.builtin.get_url:
+    url: "{{ k3s_selinux_rpm }}"
+    dest: "/var/cache/{{ k3s_selinux_rpm | basename }}"
+    checksum: "sha256:{{ k3s_selinux_rpm_sha256 }}"
+    mode: "0644"
+
+- name: Install the policy
+  ansible.builtin.dnf:
+    name: "/var/cache/{{ k3s_selinux_rpm | basename }}"

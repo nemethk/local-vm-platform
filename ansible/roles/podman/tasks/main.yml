@@ -1,0 +1,31 @@
+# Podman comes from the distribution's own packages, so its version differs per
+# system. There is no service to start and no group: users run it themselves.
+- name: Install Podman (Debian, Ubuntu)
+  ansible.builtin.apt:
+    # uidmap and the recommended packages are needed to run without root.
+    name: [podman, uidmap]
+    install_recommends: true
+    update_cache: true
+    lock_timeout: 300
+  when: ansible_facts['os_family'] == 'Debian'
+
+- name: Install Podman (Rocky Linux)
+  ansible.builtin.dnf:
+    name: podman
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Look for the user's range of container IDs
+  ansible.builtin.command:
+    argv: [grep, -q, "^{{ ansible_user }}:", "{{ item }}"]
+  loop: [/etc/subuid, /etc/subgid]
+  register: podman_ranges
+  changed_when: false
+  failed_when: false
+
+- name: Require a range of container IDs
+  ansible.builtin.assert:
+    that: podman_ranges.results | map(attribute='rc') | select('ne', 0) | length == 0
+    fail_msg: >-
+      {{ ansible_user }} has no range in /etc/subuid and /etc/subgid, so Podman
+      can't run without root. Add one with usermod --add-subuids and --add-subgids.
+    quiet: true

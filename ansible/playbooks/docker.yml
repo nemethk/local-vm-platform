@@ -1,0 +1,16 @@
+- name: Check the selected VMs
+  ansible.builtin.import_playbook: check.yml
+
+- name: Install Docker
+  hosts: all
+  become: true
+  roles:
+    - docker
+
+- name: Test Docker
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Run a test container
+      ansible.builtin.raw: sudo docker run --rm hello-world:linux
+      changed_when: false

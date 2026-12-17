@@ -1,0 +1,9 @@
+# Shared settings of every vCluster on K3s. Settings of a single instance belong
+# in its "values" in clusters/. The playbook adds the address and port.
+controlPlane:
+  statefulSet:
+    image:
+      # The open source build. The default image expects a licence for some features.
+      repository: loft-sh/vcluster-oss
+telemetry:
+  enabled: false

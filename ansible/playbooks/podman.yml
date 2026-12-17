@@ -1,0 +1,16 @@
+- name: Check the selected VMs
+  ansible.builtin.import_playbook: check.yml
+
+- name: Install Podman
+  hosts: all
+  become: true
+  roles:
+    - podman
+
+- name: Test Podman
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Run a test container without root
+      ansible.builtin.raw: podman run --rm docker.io/library/hello-world:linux
+      changed_when: false

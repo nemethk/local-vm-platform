@@ -1,0 +1,61 @@
+# Read-only checks: is each selected VM reachable, finished booting, running the
+# expected operating system, and usable with sudo?
+- name: Check the selected VMs
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Require an explicit target
+      ansible.builtin.assert:
+        that: ansible_limit is defined
+        fail_msg: "No target selected. Use: make check TARGET=<vm or group>"
+        quiet: true
+      run_once: true
+
+    - name: Check the inventory entry
+      ansible.builtin.assert:
+        that:
+          - expected_os_id is defined
+          - ansible_host is defined
+          - ansible_user is defined
+        fail_msg: >-
+          {{ inventory_hostname }} needs an operating system group in hosts.yml,
+          and an address and user. For provisioned VMs, run "make inventory".
+          For NixOS VMs, use "make nixos" instead.
+        quiet: true
+
+    - name: Connect and read the operating system
+      ansible.builtin.raw: . /etc/os-release && echo "$ID $VERSION_ID"
+      register: os_release
+      changed_when: false
+
+    - name: Compare the operating system with the inventory
+      ansible.builtin.assert:
+        that:
+          - os_id == expected_os_id
+          - os_version is match(supported_os_versions)
+        fail_msg: >-
+          Found {{ os_id }} {{ os_version }}, but the inventory expects
+          {{ expected_os_id }} with a version matching {{ supported_os_versions }}.
+        quiet: true
+      vars:
+        os_id: "{{ (os_release.stdout | trim).split(' ')[0] }}"
+        os_version: "{{ (os_release.stdout | trim).split(' ')[1] | default('') }}"
+
+    # Exit code 2 means finished with warnings. VMs without cloud-init pass.
+    - name: Wait for cloud-init
+      ansible.builtin.raw: >-
+        command -v cloud-init >/dev/null || exit 0;
+        timeout 300 cloud-init status --wait --long
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
+
+    - name: Check sudo without a password
+      ansible.builtin.raw: sudo -n true
+      changed_when: false
+
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is ready: {{ os_release.stdout | trim }} at {{ ansible_host }}
+          {{ '(cloud-init finished with warnings)' if cloud_init.rc | default(0) == 2 else '' }}

@@ -1,0 +1,6 @@
+# Personal settings. Copy to local.mk, which Git ignores:
+#   cp local.mk.example local.mk
+
+# Private key that matches the public key on the VMs.
+# Leave it out to use your SSH agent or default keys.
+SSH_KEY := $(HOME)/.ssh/id_ed25519

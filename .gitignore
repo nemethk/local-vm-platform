@@ -1,0 +1,18 @@
+# Generated files: inventory, known_hosts, kubeconfigs
+/.cache/
+/.venv/
+__pycache__/
+
+# Personal settings
+/local.mk
+/ansible/inventories/*/hosts.yml
+/nixos/hosts/*
+!/nixos/hosts/nixos-01/
+
+# Secrets
+*.kubeconfig
+.vault-password*
+
+# Personal notes
+/CLAUDE.md
+/NOTES.md

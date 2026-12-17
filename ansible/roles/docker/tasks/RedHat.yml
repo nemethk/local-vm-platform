@@ -1,0 +1,33 @@
+# Release 10 moved modules needed for container networking to this package. The
+# version must match the running kernel, or the modules can't be loaded.
+- name: Install the extra kernel modules
+  ansible.builtin.dnf:
+    name: "kernel-modules-extra-{{ ansible_facts['kernel'] }}"
+  when: ansible_facts['distribution_major_version'] == '10'
+
+- name: Add Docker's signing key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/rocky/gpg
+    dest: /etc/pki/rpm-gpg/docker.asc
+    checksum: "sha256:{{ docker_gpg_sha256['RedHat'] }}"
+    mode: "0644"
+
+- name: Trust Docker's signing key
+  ansible.builtin.rpm_key:
+    key: /etc/pki/rpm-gpg/docker.asc
+
+- name: Add Docker's package repository
+  ansible.builtin.yum_repository:
+    name: docker-ce-stable
+    description: Docker CE Stable
+    baseurl: "https://download.docker.com/linux/rocky/{{ ansible_facts['distribution_major_version'] }}/$basearch/stable"
+    gpgcheck: true
+    gpgkey: file:///etc/pki/rpm-gpg/docker.asc
+
+- name: Install the Docker packages
+  ansible.builtin.dnf:
+    name: >-
+      {{ ['docker-ce-' ~ docker_version, 'docker-ce-cli-' ~ docker_version,
+          'containerd.io', 'docker-buildx-plugin']
+         + (['docker-compose-plugin'] if docker_compose else []) }}
+    allow_downgrade: true

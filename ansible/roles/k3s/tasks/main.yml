@@ -1,0 +1,93 @@
+- name: Refuse untested systems
+  ansible.builtin.assert:
+    that: >-
+      k3s_allow_untested_os or
+      (ansible_facts['architecture'] == 'x86_64' and not
+      (ansible_facts['os_family'] == 'RedHat' and ansible_facts['distribution_major_version'] == '10'))
+    fail_msg: K3s isn't supported here on Rocky 10 yet, or on processors other than x86_64.
+    quiet: true
+
+- name: Look for an active firewall
+  ansible.builtin.shell: ufw status 2>/dev/null | grep -q 'Status. active' || systemctl is-active --quiet firewalld
+  register: k3s_firewall
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to continue behind an unprepared firewall
+  ansible.builtin.assert:
+    that: k3s_firewall.rc != 0 or k3s_firewall_ready
+    fail_msg: >-
+      A firewall is active. Allow TCP 6443 and 10250 and UDP 8472 between the
+      nodes, and all traffic from 10.42.0.0/16 and 10.43.0.0/16. Then set
+      k3s_firewall_ready to true for this host.
+    quiet: true
+
+- name: Install the SELinux policy
+  ansible.builtin.include_tasks: selinux.yml
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Download K3s
+  ansible.builtin.get_url:
+    url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version | urlencode }}/k3s"
+    dest: /usr/local/bin/k3s
+    checksum: "sha256:{{ k3s_sha256 }}"
+    mode: "0755"
+  notify: Restart K3s
+
+- name: Set the SELinux label of K3s
+  ansible.builtin.command: restorecon -v /usr/local/bin/k3s
+  register: k3s_restorecon
+  changed_when: k3s_restorecon.stdout | length > 0
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Create the K3s configuration folder
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    mode: "0755"
+
+- name: Save the token for joining the cluster
+  ansible.builtin.copy:
+    content: "{{ k3s_token }}\n"
+    dest: /etc/rancher/k3s/token
+    mode: "0600"
+  no_log: true
+  notify: Restart K3s
+  when: k3s_role == 'agent'
+
+- name: Configure K3s
+  ansible.builtin.copy:
+    content: "{{ k3s_config | combine(k3s_role_config[k3s_role], k3s_extra_config) | to_nice_yaml }}"
+    dest: /etc/rancher/k3s/config.yaml
+    mode: "0600"
+  vars:
+    k3s_config:
+      node-ip: "{{ k3s_node_ip }}"
+      selinux: "{{ ansible_facts['os_family'] == 'RedHat' }}"
+    k3s_role_config:
+      server:
+        write-kubeconfig-mode: "0600"
+        tls-san: ["{{ ansible_host }}"]
+        disable: "{{ k3s_disable }}"
+      agent:
+        server: "https://{{ hostvars[k3s_server].ansible_host }}:6443"
+        token-file: /etc/rancher/k3s/token
+  notify: Restart K3s
+
+- name: Create the K3s service
+  ansible.builtin.template:
+    src: k3s.service.j2
+    dest: /etc/systemd/system/k3s.service
+    mode: "0644"
+  notify: Restart K3s
+
+# The handler also starts a new installation, so it starts only once.
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Start K3s now and at boot
+  ansible.builtin.systemd_service:
+    name: k3s
+    state: started
+    enabled: true
+    daemon_reload: true

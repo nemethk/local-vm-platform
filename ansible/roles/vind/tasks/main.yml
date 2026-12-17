@@ -1,0 +1,25 @@
+- name: Refuse other processors
+  ansible.builtin.assert:
+    that: ansible_facts['architecture'] == 'x86_64'
+    fail_msg: Only the x86_64 version of the vCluster CLI is configured.
+    quiet: true
+
+- name: Load the kernel modules at boot
+  ansible.builtin.copy:
+    content: |
+      overlay
+      bridge
+      br_netfilter
+    dest: /etc/modules-load.d/vind.conf
+    mode: "0644"
+  notify: Load kernel modules
+
+- name: Load the kernel modules now
+  ansible.builtin.meta: flush_handlers
+
+- name: Install the vCluster CLI
+  ansible.builtin.get_url:
+    url: "https://github.com/loft-sh/vcluster/releases/download/v{{ vcluster_version }}/vcluster-linux-amd64"
+    dest: /usr/local/bin/vcluster
+    checksum: "sha256:{{ vcluster_cli_sha256 }}"
+    mode: "0755"

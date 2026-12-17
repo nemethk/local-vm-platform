@@ -1,0 +1,104 @@
+# Deploys or removes one vCluster in Docker (vind) on one VM. No K3s is involved.
+#   instance_name   the vCluster, listed in the VM's "vind_clusters"
+#   instance_state  present or absent
+- name: Check the definition
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Require the vCluster and its own port
+      ansible.builtin.assert:
+        that:
+          - vind_clusters | default([]) | selectattr('name', 'equalto', instance_name) | selectattr('port', 'defined') | length == 1
+          - vind_clusters | map(attribute='port') | unique | length == vind_clusters | length
+        fail_msg: >-
+          Add {{ instance_name }} to "vind_clusters" of {{ inventory_hostname }} in
+          hosts.yml, with its own port.
+        quiet: true
+      when: instance_state | default('present') == 'present'
+
+- name: Install and check Docker on the selected VM
+  ansible.builtin.import_playbook: docker.yml
+  when: instance_state | default('present') == 'present'
+
+- name: Install the vCluster CLI
+  hosts: all
+  become: true
+  tasks:
+    - name: Install
+      ansible.builtin.include_role:
+        name: vind
+      when: instance_state | default('present') == 'present'
+
+- name: Manage a vCluster in Docker
+  hosts: all
+  gather_facts: false
+  vars:
+    instance_state: present
+    instance: "{{ vind_clusters | default([]) | selectattr('name', 'equalto', instance_name) | first | default({}) }}"
+    instance_kubeconfig: "{{ kubeconfig_dir }}/{{ inventory_hostname }}-{{ instance_name }}.yaml"
+    instance_values:
+      controlPlane:
+        proxy:
+          extraSANs: ["{{ ansible_host }}"]
+      telemetry:
+        enabled: false
+      experimental:
+        docker:
+          # The CLI also publishes the API on a random port, which changes with
+          # every upgrade. This one stays the same.
+          ports: ["{{ instance.port }}:8443"]
+          args: ["--restart=unless-stopped"]
+  tasks:
+    - name: Set the vCluster to {{ instance_state }}
+      ansible.builtin.raw: >-
+        sudo env NAME={{ instance_name }} STATE={{ instance_state }}
+        VALUES={{ instance_yaml | b64encode if instance_state == 'present' else '' }}
+        sh -c "$(echo {{ lookup('file', project_root ~ '/scripts/vind_manager.sh') | b64encode }} | base64 -d)"
+      vars:
+        # Kept out of the command above: YAML doesn't join lines that are
+        # indented further, which would split the command in two.
+        instance_yaml: "{{ instance_values | combine(instance.get('values', {}), recursive=true, list_merge='append') | to_nice_yaml }}"
+      register: vind_result
+      changed_when: (vind_result.stdout | trim).splitlines() | last | default('') == 'changed'
+
+    - name: Remove the saved kubeconfig
+      ansible.builtin.file:
+        path: "{{ instance_kubeconfig }}"
+        state: absent
+      delegate_to: localhost
+      when: instance_state == 'absent'
+
+    - name: Connect and test
+      when: instance_state == 'present'
+      block:
+        - name: Read the kubeconfig of the vCluster
+          ansible.builtin.raw: sudo docker exec vcluster.cp.{{ instance_name }} cat /var/lib/vcluster/kubeconfig.yaml
+          register: instance_config
+          changed_when: false
+          no_log: true
+          until: instance_config.rc == 0
+          retries: 60
+          delay: 5
+
+        - name: Create the kubeconfig folder
+          ansible.builtin.file:
+            path: "{{ kubeconfig_dir }}"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+
+        - name: Save the kubeconfig on this computer
+          ansible.builtin.copy:
+            content: >-
+              {{ instance_config.stdout | trim
+                 | regex_replace('server: \S+', 'server: https://' ~ ansible_host ~ ':' ~ instance.port) }}
+            dest: "{{ instance_kubeconfig }}"
+            mode: "0600"
+          delegate_to: localhost
+          no_log: true
+
+        - name: Test the vCluster
+          ansible.builtin.include_tasks:
+            file: tasks/kubeconfig_test.yml
+            apply:
+              delegate_to: localhost

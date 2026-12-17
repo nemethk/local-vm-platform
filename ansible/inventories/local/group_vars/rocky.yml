@@ -1,0 +1,2 @@
+expected_os_id: rocky
+supported_os_versions: '^(9|10)(\.|$)'

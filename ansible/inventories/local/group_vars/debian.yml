@@ -1,0 +1,2 @@
+expected_os_id: debian
+supported_os_versions: '^13(\.|$)'

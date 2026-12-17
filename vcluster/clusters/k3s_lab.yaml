@@ -1,0 +1,11 @@
+# vClusters on the K3s cluster k3s_lab. The file has the cluster's name. For a
+# NixOS cluster, that is the name of its server, such as vm-1.yaml.
+#
+# Every vCluster needs its own node_port, from 30000 to 32767. "values" is
+# optional and holds vcluster.yaml settings.
+- name: dev
+  node_port: 30443
+
+- name: test
+  node_port: 30444
+  values: {}

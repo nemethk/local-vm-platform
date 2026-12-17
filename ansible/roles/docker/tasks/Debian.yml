@@ -1,0 +1,28 @@
+- name: Add Docker's signing key
+  ansible.builtin.get_url:
+    url: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg"
+    dest: /etc/apt/keyrings/docker.asc
+    checksum: "sha256:{{ docker_gpg_sha256['Debian'] }}"
+    mode: "0644"
+
+- name: Add Docker's package repository
+  ansible.builtin.copy:
+    content: |
+      Types: deb
+      URIs: https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}
+      Suites: {{ ansible_facts['distribution_release'] }}
+      Components: stable
+      Architectures: {{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}
+      Signed-By: /etc/apt/keyrings/docker.asc
+    dest: /etc/apt/sources.list.d/docker.sources
+    mode: "0644"
+
+- name: Install the Docker packages
+  ansible.builtin.apt:
+    name: >-
+      {{ ['docker-ce=5:' ~ docker_version ~ '-*', 'docker-ce-cli=5:' ~ docker_version ~ '-*',
+          'containerd.io', 'docker-buildx-plugin']
+         + (['docker-compose-plugin'] if docker_compose else []) }}
+    update_cache: true
+    allow_downgrade: true
+    lock_timeout: 300

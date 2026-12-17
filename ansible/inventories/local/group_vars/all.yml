@@ -1,0 +1,7 @@
+project_root: "{{ playbook_dir }}/../.."
+kubeconfig_dir: "{{ project_root }}/.cache/kubeconfig"
+
+# Used for the Helm chart and for the CLI. The checksum belongs to the CLI file
+# vcluster-linux-amd64 of the same release. NixOS: also change nixos/modules/vind.nix.
+vcluster_version: 0.37.9
+vcluster_cli_sha256: b3c6bf94daf5de6601aaed93e9be5eba9e315de5a918a983453156846c074708

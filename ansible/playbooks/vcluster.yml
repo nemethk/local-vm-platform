@@ -1,0 +1,100 @@
+# Deploys or removes one vCluster on a K3s cluster, with Helm from this computer.
+# It only needs the cluster's kubeconfig, so it works the same for clusters
+# deployed with Ansible and with NixOS.
+#   cluster         name of the kubeconfig in .cache/kubeconfig
+#   instance_name   the vCluster, listed in vcluster/clusters/<cluster>.yaml
+#   instance_state  present or absent
+- name: Manage a vCluster on K3s
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    instance_state: present
+    definitions: "{{ lookup('file', project_root ~ '/vcluster/clusters/' ~ cluster ~ '.yaml') | from_yaml | default([], true) }}"
+    instance: "{{ definitions | selectattr('name', 'equalto', instance_name) | first | default({}) }}"
+    instance_namespace: "{{ instance.namespace | default('vcluster-' ~ instance_name) }}"
+    kubeconfig: "{{ kubeconfig_dir }}/{{ cluster }}.yaml"
+    instance_kubeconfig: "{{ kubeconfig_dir }}/{{ cluster }}-{{ instance_name }}.yaml"
+    server: "{{ cluster_api.stdout | urlsplit('hostname') }}"
+    instance_values:
+      controlPlane:
+        proxy:
+          extraSANs: ["{{ server }}"]
+        service:
+          httpsNodePort: "{{ instance.node_port | int }}"
+          spec:
+            type: NodePort
+      exportKubeConfig:
+        server: "https://{{ server }}:{{ instance.node_port }}"
+  tasks:
+    - name: Check the definition
+      ansible.builtin.assert:
+        that:
+          - instance.node_port is defined
+          - instance.node_port | int >= 30000
+          - instance.node_port | int <= 32767
+          - definitions | map(attribute='node_port') | unique | length == definitions | length
+        fail_msg: >-
+          Add {{ instance_name }} to vcluster/clusters/{{ cluster }}.yaml,
+          with its own node_port from 30000 to 32767.
+        quiet: true
+
+    - name: Read the address of the cluster
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ kubeconfig }}", config, view, --minify, -o, "jsonpath={.clusters[0].cluster.server}"]
+      register: cluster_api
+      changed_when: false
+
+    - name: Set the vCluster release to {{ instance_state }}
+      kubernetes.core.helm:
+        kubeconfig: "{{ kubeconfig }}"
+        name: "{{ instance_name }}"
+        namespace: "{{ instance_namespace }}"
+        create_namespace: "{{ instance_state == 'present' }}"
+        state: "{{ instance_state }}"
+        chart_repo_url: https://charts.loft.sh
+        chart_ref: vcluster
+        chart_version: "{{ vcluster_version }}"
+        values: >-
+          {{ lookup('file', project_root ~ '/vcluster/values.yaml') | from_yaml
+             | combine(instance_values, instance.get('values', {}), recursive=true) }}
+        wait: true
+        timeout: 10m
+
+    - name: Remove the saved kubeconfig
+      ansible.builtin.file:
+        path: "{{ instance_kubeconfig }}"
+        state: absent
+      when: instance_state == 'absent'
+
+    - name: Connect and test
+      when: instance_state == 'present'
+      block:
+        - name: Read the kubeconfig of the vCluster
+          ansible.builtin.command:
+            argv:
+              - kubectl
+              - --kubeconfig
+              - "{{ kubeconfig }}"
+              - --namespace
+              - "{{ instance_namespace }}"
+              - get
+              - secret
+              - "vc-{{ instance_name }}"
+              - --output=jsonpath={.data.config}
+          register: instance_secret
+          changed_when: false
+          no_log: true
+          until: instance_secret.rc == 0 and instance_secret.stdout | length > 0
+          retries: 30
+          delay: 5
+
+        - name: Save the kubeconfig
+          ansible.builtin.copy:
+            content: "{{ instance_secret.stdout | b64decode }}"
+            dest: "{{ instance_kubeconfig }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Test the vCluster
+          ansible.builtin.include_tasks: tasks/kubeconfig_test.yml

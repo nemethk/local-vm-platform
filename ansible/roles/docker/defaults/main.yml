@@ -1,0 +1,16 @@
+# Package version, the same on every distribution. Change it to upgrade or go back.
+docker_version: "29.10.2"
+
+docker_compose: true
+
+# Users allowed to use Docker without sudo. This gives them full root access to
+# the VM, so nobody is added by default.
+docker_users: []
+
+# Written to /etc/docker/daemon.json. The "local" driver limits log size.
+docker_daemon_config:
+  log-driver: local
+
+docker_gpg_sha256:
+  Debian: 1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
+  RedHat: e6c650e0700b1bf4868b693b30761b926844befc8a0acb7ac0dd9b1faf1b7423

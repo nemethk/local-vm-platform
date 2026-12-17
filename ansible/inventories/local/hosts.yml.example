@@ -1,0 +1,48 @@
+# VMs configured with Ansible, and what runs on them. NixOS VMs don't belong
+# here: they are defined in nixos/hosts/. Copy to hosts.yml, which Git ignores:
+#   cp -n ansible/inventories/local/hosts.yml.example ansible/inventories/local/hosts.yml
+
+all:
+  children:
+    # Operating systems. Put every VM in one of these groups. "make check"
+    # compares this with the VM itself. Addresses and SSH users of provisioned
+    # VMs come from "make inventory", so only the name is needed:
+    #
+    #   ubuntu:
+    #     hosts:
+    #       ubuntu-01:
+    #
+    # For a VM created any other way, also set how to reach it:
+    #
+    #       other-01:
+    #         ansible_host: 192.0.2.10
+    #         ansible_user: admin
+    ubuntu:
+      hosts: {}
+    debian:
+      hosts: {}
+    rocky:
+      hosts: {}
+
+    # K3s clusters. Each group is one cluster, named with letters, digits and
+    # underscores. It needs exactly one server.
+    #
+    #   k3s_lab:
+    #     hosts:
+    #       ubuntu-01: {k3s_role: server}
+    #       ubuntu-02: {k3s_role: agent}
+
+    # vClusters in Docker. They belong to one VM and don't need K3s:
+    #
+    #   docker_lab:
+    #     hosts:
+    #       ubuntu-03:
+    #         vind_clusters:
+    #           - name: demo
+    #             port: 8443
+    #             values:    # optional, for example a second node:
+    #               experimental:
+    #                 docker:
+    #                   nodes:
+    #                     - name: worker-1
+    #                       args: ["--restart=unless-stopped"]

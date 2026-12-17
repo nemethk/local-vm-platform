@@ -1,0 +1,22 @@
+# Keep the version and checksum together. The checksum is the "k3s" line of
+# sha256sum-amd64.txt on the release page. vCluster is tested with 1.34 to 1.36.
+k3s_version: v1.36.7+k3s1
+k3s_sha256: 4fb5ac92de0e3a374e84120d2b4b593aa70e2b48a15a5f75fe5b609bf056122f
+
+# Optional components to leave out, such as traefik or servicelb.
+k3s_disable: []
+
+# Any other K3s settings, written to its config.yaml on every node.
+k3s_extra_config: {}
+
+k3s_node_ip: "{{ ansible_facts['default_ipv4']['address'] }}"
+
+# Set to true after opening the K3s ports yourself in an active firewall.
+k3s_firewall_ready: false
+
+# Rocky 10 has no stable K3s SELinux policy yet.
+k3s_allow_untested_os: false
+
+k3s_selinux_rpm: https://rpm.rancher.io/k3s/stable/common/centos/9/noarch/k3s-selinux-1.6-1.el9.noarch.rpm
+k3s_selinux_rpm_sha256: 23d0095a766b89317d2bdbe8773825987db7221e48743417930a994ca1096793
+k3s_selinux_key_sha256: 7d2415f7fc532c365c8874bfad966566daaa0d04a9a5ba14d1db6080a9c12629

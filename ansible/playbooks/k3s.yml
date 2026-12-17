@@ -1,0 +1,126 @@
+# Deploys one cluster: the server first, then the agents one at a time.
+# "cluster" is the cluster's group in hosts.yml.
+- name: Check the selected VMs
+  ansible.builtin.import_playbook: check.yml
+
+- name: Check the cluster definition
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Require a role for every node
+      ansible.builtin.assert:
+        that: k3s_role | default('') in ['server', 'agent']
+        fail_msg: "Set k3s_role to server or agent for {{ inventory_hostname }} in hosts.yml."
+        quiet: true
+      any_errors_fatal: true
+
+    - name: Sort the nodes by role
+      ansible.builtin.group_by:
+        key: "active_{{ k3s_role }}"
+      changed_when: false
+
+    - name: Check the cluster as a whole
+      ansible.builtin.assert:
+        that:
+          - groups['active_server'] | default([]) | length == 1
+          - ansible_play_hosts | sort == groups[cluster] | sort
+        fail_msg: >-
+          A cluster needs exactly one server, and all its nodes must be reachable.
+        quiet: true
+      run_once: true
+
+    - name: Remember the server
+      ansible.builtin.set_fact:
+        k3s_server: "{{ groups['active_server'][0] }}"
+
+- name: Deploy the server
+  hosts: active_server
+  become: true
+  roles:
+    - k3s
+
+- name: Read the token for joining the cluster
+  hosts: active_server
+  gather_facts: false
+  tasks:
+    - name: Read the token
+      ansible.builtin.raw: sudo cat /var/lib/rancher/k3s/server/node-token
+      register: k3s_node_token
+      changed_when: false
+      no_log: true
+      until: k3s_node_token.rc == 0
+      retries: 30
+      delay: 5
+
+- name: Deploy the agents
+  hosts: active_agent
+  become: true
+  serial: 1
+  vars:
+    k3s_token: "{{ hostvars[k3s_server].k3s_node_token.stdout | trim }}"
+  roles:
+    - k3s
+
+- name: Test the cluster
+  hosts: active_server
+  gather_facts: false
+  vars:
+    kubectl: "sudo /usr/local/bin/k3s kubectl"
+  tasks:
+    # Saved before the tests, so it can be used to look into a failure.
+    - name: Read the kubeconfig
+      ansible.builtin.raw: sudo cat /etc/rancher/k3s/k3s.yaml
+      register: k3s_kubeconfig
+      changed_when: false
+      no_log: true
+
+    - name: Create the kubeconfig folder
+      ansible.builtin.file:
+        path: "{{ kubeconfig_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+
+    - name: Save the kubeconfig on this computer
+      ansible.builtin.copy:
+        content: >-
+          {{ k3s_kubeconfig.stdout | trim
+             | replace('https://127.0.0.1:6443', 'https://' ~ ansible_host ~ ':6443')
+             | regex_replace('(?m)((?:name|cluster|user|current-context): )default$', '\g<1>' ~ cluster) }}
+        dest: "{{ kubeconfig_dir }}/{{ cluster }}.yaml"
+        mode: "0600"
+      delegate_to: localhost
+      no_log: true
+
+    - name: Wait until every node is ready
+      ansible.builtin.raw: "{{ kubectl }} get nodes --no-headers | grep -cw Ready"
+      register: k3s_ready
+      changed_when: false
+      failed_when: false
+      until: k3s_ready.stdout | trim | int == groups[cluster] | length
+      retries: 60
+      delay: 5
+
+    - name: Stop if nodes are missing
+      ansible.builtin.assert:
+        that: k3s_ready.stdout | trim | int == groups[cluster] | length
+        fail_msg: "{{ k3s_ready.stdout | trim }} of {{ groups[cluster] | length }} nodes are ready."
+        quiet: true
+
+    - name: Wait for the system workloads
+      ansible.builtin.raw: "{{ kubectl }} -n kube-system wait --for=condition=Available deployment --all --timeout=60s"
+      register: k3s_system
+      changed_when: false
+      until: k3s_system.rc == 0
+      retries: 5
+      delay: 10
+
+    - name: Run a test workload on every node
+      ansible.builtin.raw: >-
+        sudo env KUBECTL='/usr/local/bin/k3s kubectl' REPLICAS={{ groups[cluster] | length }}
+        sh -c "$(echo {{ lookup('file', project_root ~ '/scripts/k8s_smoke_test.sh') | b64encode }} | base64 -d)"
+      changed_when: false
+
+    - name: Show how to use the cluster
+      ansible.builtin.debug:
+        msg: "{{ cluster }} is ready. Use: export KUBECONFIG=$PWD/.cache/kubeconfig/{{ cluster }}.yaml"
