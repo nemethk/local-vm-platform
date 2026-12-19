@@ -1,0 +1,8 @@
+# The Makefile only sees a name, which can also be a group with several VMs.
+- name: Stop if several VMs are selected
+  ansible.builtin.assert:
+    that: ansible_play_hosts_all | length == 1
+    fail_msg: "TARGET must be a single VM, not a group: {{ ansible_play_hosts_all | sort | join(', ') }}"
+    quiet: true
+  run_once: true
+  any_errors_fatal: true

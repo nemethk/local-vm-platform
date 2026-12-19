@@ -27,6 +27,9 @@
   #   serverAddress = "192.168.150.20";
   # };
 
+  # Kata Containers on K3s. Deploy this first, then run "make kata":
+  # lab.kata.enable = true;
+
   # vClusters in Docker, each with its own port. No K3s needed:
   # lab.vind.clusters = {
   #   demo.port = 8443;

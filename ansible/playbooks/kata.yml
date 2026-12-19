@@ -1,0 +1,97 @@
+# Installs Kata Containers on a K3s cluster, with Helm from this computer. Like
+# vcluster.yml, it only needs the cluster's kubeconfig.
+#   cluster  name of the kubeconfig in .cache/kubeconfig
+- name: Install Kata Containers on K3s
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kubeconfig: "{{ kubeconfig_dir }}/{{ cluster }}.yaml"
+    chart_file: "{{ project_root }}/.cache/charts/kata-deploy-{{ kata_version }}.tgz"
+    nodes: "{{ (cluster_nodes.stdout | from_json)['items'] }}"
+    kata_node_values:
+      # The chart installs Kata only when the release changes. Listing the nodes
+      # makes a new node such a change.
+      job:
+        nodes: "{{ nodes | map(attribute='metadata.name') | sort }}"
+      # Rocky and CentOS enforce SELinux, so the installer needs its own policy.
+      selinux:
+        enabled: "{{ nodes | map(attribute='status.nodeInfo.osImage') | select('match', 'Rocky|CentOS') | length > 0 }}"
+  tasks:
+    - name: Read the nodes of the cluster
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ kubeconfig }}", get, nodes, --output=json]
+      register: cluster_nodes
+      changed_when: false
+
+    - name: Check the nodes
+      ansible.builtin.assert:
+        that:
+          - item.status.nodeInfo.architecture == 'amd64'
+          - "'k3s' in item.status.nodeInfo.kubeletVersion"
+          - item.status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first == 'True'
+        fail_msg: "{{ item.metadata.name }} must be a K3s node, x86_64 and Ready."
+        quiet: true
+      loop: "{{ nodes }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: Create the chart folder
+      ansible.builtin.file:
+        path: "{{ chart_file | dirname }}"
+        state: directory
+        mode: "0700"
+
+    - name: Download the chart
+      ansible.builtin.get_url:
+        url: "https://github.com/kata-containers/kata-containers/releases/download/{{ kata_version }}/kata-deploy-{{ kata_version }}.tgz"
+        dest: "{{ chart_file }}"
+        checksum: "sha256:{{ kata_chart_sha256 }}"
+        mode: "0600"
+
+    - name: Install Kata, which restarts K3s on every node
+      kubernetes.core.helm:
+        kubeconfig: "{{ kubeconfig }}"
+        name: kata-deploy
+        namespace: kube-system
+        chart_ref: "{{ chart_file }}"
+        values: >-
+          {{ lookup('file', project_root ~ '/kata/values.yaml') | from_yaml
+             | combine(kata_node_values, recursive=true) }}
+        wait: true
+        timeout: 20m
+
+    - name: Wait until every node is ready again
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ kubeconfig }}", wait, --for=condition=Ready, node, --all, --timeout=60s]
+      register: nodes_ready
+      changed_when: false
+      until: nodes_ready.rc == 0
+      retries: 5
+      delay: 10
+
+    - name: Check that every node has Kata
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ kubeconfig }}", get, nodes, --selector=katacontainers.io/kata-runtime!=true, --output=name]
+      register: nodes_without_kata
+      changed_when: false
+      failed_when: nodes_without_kata.rc != 0 or nodes_without_kata.stdout | length > 0
+
+    - name: Test Kata on every node
+      ansible.builtin.command: sh "{{ project_root }}/scripts/kata_smoke_test.sh"
+      environment:
+        KUBECTL: kubectl
+        KUBECONFIG: "{{ kubeconfig }}"
+      changed_when: false
+
+    - name: Test that normal pods still work
+      ansible.builtin.command: sh "{{ project_root }}/scripts/k8s_smoke_test.sh"
+      environment:
+        KUBECTL: kubectl
+        KUBECONFIG: "{{ kubeconfig }}"
+        REPLICAS: "{{ nodes | length }}"
+      changed_when: false
+
+    - name: Show how to use Kata
+      ansible.builtin.debug:
+        msg: "Kata is ready on {{ cluster }}. Pods use it with runtimeClassName: kata-qemu-runtime-rs"

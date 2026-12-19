@@ -1,0 +1,30 @@
+# Keep the version and checksums together. The files are microshift-debs-x86_64.tgz
+# and microshift-rpms-x86_64.tgz on the release page.
+microshift_version: 5.0.0_202610291612.p0_g0f0de241c_5.0.0_okd_scos.7
+microshift_sha256:
+  Debian: 6e6c13df4f1269e1ba67b27fac477d2bc451725f92625d48a05b41edb01875c0
+  RedHat: 36bae569db1af46ed8a31b647127f7846122d2eb9e6c74ba4f0521c49dee460d
+
+# Ubuntu and Debian: CRI-O and crictl. The Kubernetes version has to match MicroShift's.
+microshift_crio_repo: https://download.opensuse.org/repositories/isv:/cri-o:/stable:/v1.36/deb/
+microshift_crio_version: 1.36.10-1.1
+microshift_crio_key_sha256: 4e1f851eccaad9068a8287332a3b615f9a8243cb53dc3c084109c701caa684bc
+microshift_crictl_deb: https://pkgs.k8s.io/core:/stable:/v1.36/deb/amd64/cri-tools_1.36.0-1.1_amd64.deb
+microshift_crictl_sha256: 8cff9279de7767239e11bf9c21016579a4246e04e7da0c500c7a3f8491db986a
+
+# CentOS and Rocky: the only source of the CRI-O version that the RPM requires. It
+# doesn't keep every version, so CRI-O isn't pinned here.
+microshift_mirror: https://mirror.openshift.com/pub/openshift-v4/x86_64/dependencies/rpms/5.0-el9-beta/
+microshift_mirror_key: https://security.access.redhat.com/data/fd431d51.txt
+microshift_mirror_key_sha256: d4b2543626bee31d9438d4a31731aae712c072893c7aed8854f16c42fafc742b
+
+# CentOS 10 and Rocky 10 have no package with the network plugins. This is the
+# version that MicroShift uses there. The checksum is on its release page.
+microshift_plugins_version: v1.8.0
+microshift_plugins_sha256: ab3bda535f9d90766cccc90d3dddb5482003dd744d7f22bcf98186bf8eea8be6
+
+# Any other MicroShift settings, added to its configuration.
+microshift_extra_config: {}
+
+# Set to true after opening the ports yourself in an active firewall.
+microshift_firewall_ready: false

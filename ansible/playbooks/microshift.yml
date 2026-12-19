@@ -1,0 +1,81 @@
+# Deploys MicroShift, a small OpenShift, on one VM.
+- name: Check the selection
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Require a single VM
+      ansible.builtin.include_tasks: tasks/single_vm.yml
+
+- name: Check the selected VM
+  ansible.builtin.import_playbook: check.yml
+
+- name: Install MicroShift
+  hosts: all
+  become: true
+  roles:
+    - microshift
+
+- name: Test MicroShift
+  hosts: all
+  gather_facts: false
+  vars:
+    microshift_kubeconfig: "{{ kubeconfig_dir }}/{{ inventory_hostname }}.yaml"
+    kubectl: [kubectl, --kubeconfig, "{{ microshift_kubeconfig }}"]
+  tasks:
+    # MicroShift writes one for every address in subjectAltNames. The one for
+    # localhost trusts another certificate, so it doesn't work from outside.
+    - name: Read the kubeconfig
+      ansible.builtin.raw: "sudo cat /var/lib/microshift/resources/kubeadmin/{{ ansible_host }}/kubeconfig"
+      register: microshift_admin
+      changed_when: false
+      no_log: true
+      until: microshift_admin.rc == 0
+      retries: 30
+      delay: 5
+
+    - name: Connect and test from this computer
+      delegate_to: localhost
+      block:
+        - name: Create the kubeconfig folder
+          ansible.builtin.file:
+            path: "{{ kubeconfig_dir }}"
+            state: directory
+            mode: "0700"
+
+        - name: Save the kubeconfig
+          ansible.builtin.copy:
+            content: "{{ microshift_admin.stdout | trim }}\n"
+            dest: "{{ microshift_kubeconfig }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Wait until the node is ready
+          ansible.builtin.command:
+            argv: "{{ kubectl + ['wait', '--for=condition=Ready', 'node', '--all', '--timeout=30s'] }}"
+          register: microshift_node
+          changed_when: false
+          until: microshift_node.rc == 0
+          retries: 20
+          delay: 10
+
+        - name: Wait for the system pods
+          ansible.builtin.command:
+            argv: "{{ kubectl + ['wait', '--for=condition=Ready', 'pod', '--all', '--all-namespaces', '--timeout=60s'] }}"
+          register: microshift_pods
+          changed_when: false
+          until: microshift_pods.rc == 0
+          retries: 10
+          delay: 10
+
+        - name: Run a test workload and a Route
+          ansible.builtin.command: sh "{{ project_root }}/scripts/k8s_smoke_test.sh"
+          environment:
+            KUBECTL: kubectl
+            KUBECONFIG: "{{ microshift_kubeconfig }}"
+            REPLICAS: "1"
+            ROUTE_ADDRESS: "{{ ansible_host }}"
+          changed_when: false
+
+        - name: Show how to use MicroShift
+          ansible.builtin.debug:
+            msg: "MicroShift is ready. Use: export KUBECONFIG=$PWD/.cache/kubeconfig/{{ inventory_hostname }}.yaml"

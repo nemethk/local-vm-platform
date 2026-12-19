@@ -1,0 +1,2 @@
+microshift_files: "/var/cache/microshift-{{ microshift_version }}"
+microshift_archive: "microshift-{{ {'Debian': 'debs', 'RedHat': 'rpms'}[ansible_facts['os_family']] }}-x86_64.tgz"

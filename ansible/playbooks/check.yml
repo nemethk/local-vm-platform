@@ -41,11 +41,12 @@
         os_id: "{{ (os_release.stdout | trim).split(' ')[0] }}"
         os_version: "{{ (os_release.stdout | trim).split(' ')[1] | default('') }}"
 
-    # Exit code 2 means finished with warnings. VMs without cloud-init pass.
+    # Exit code 2 means finished with warnings. VMs without cloud-init pass. On
+    # CentOS 10 and Rocky 10, only root can read the status.
     - name: Wait for cloud-init
       ansible.builtin.raw: >-
         command -v cloud-init >/dev/null || exit 0;
-        timeout 300 cloud-init status --wait --long
+        sudo -n timeout 300 cloud-init status --wait --long
       register: cloud_init
       changed_when: false
       failed_when: cloud_init.rc not in [0, 2]

@@ -43,9 +43,9 @@ PLAYBOOK := $(BIN)/ansible-playbook $(INVENTORY)
 INSTANCE = -e "instance_name=$$NAME"
 
 .DEFAULT_GOAL := help
-.PHONY: help inventory hosts host-key check docker podman k3s vcluster vcluster-remove vind vind-remove \
+.PHONY: help inventory hosts host-key check docker podman k3s kata microshift vcluster vcluster-remove vind vind-remove \
   nixos nixos-vind-remove nixos-lock nixos-build test \
-  need-ansible need-hosts need-target need-one-target need-cluster need-kubeconfig need-name need-key need-tools need-confirm
+  need-ansible need-hosts need-target need-one-target need-cluster need-kubeconfig need-vclusters need-name need-key need-tools need-confirm
 
 help: ## Show this help
 	@grep -hE '^[a-z0-9-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -65,11 +65,13 @@ need-one-target: need-target
 	@[[ "$$TARGET" != *,* ]] || { echo "TARGET must be a single VM here." >&2; exit 1; }
 
 need-cluster:
-	@[[ "$$CLUSTER" =~ ^[a-z][a-z0-9_]*$$ && ! "$$CLUSTER" =~ ^(all|ungrouped|ubuntu|debian|rocky)$$ ]] || { echo "Set CLUSTER to a cluster in hosts.yml, such as CLUSTER=k3s_lab" >&2; exit 1; }
+	@[[ "$$CLUSTER" =~ ^[a-z][a-z0-9_]*$$ && ! "$$CLUSTER" =~ ^(all|ungrouped|ubuntu|debian|rocky|centos)$$ ]] || { echo "Set CLUSTER to a cluster in hosts.yml, such as CLUSTER=k3s_lab" >&2; exit 1; }
 
 need-kubeconfig:
 	@[[ "$$CLUSTER" =~ ^[a-z][a-z0-9_-]*$$ ]] || { echo "Set CLUSTER to a K3s cluster, such as CLUSTER=k3s_lab" >&2; exit 1; }
 	@test -f "$(ROOT)/.cache/kubeconfig/$$CLUSTER.yaml" || { echo "No kubeconfig for $$CLUSTER. Deploy the cluster first." >&2; exit 1; }
+
+need-vclusters: need-kubeconfig
 	@test -f "$(ROOT)/vcluster/clusters/$$CLUSTER.yaml" || { echo "Define its vClusters in vcluster/clusters/$$CLUSTER.yaml first." >&2; exit 1; }
 
 need-name:
@@ -90,11 +92,11 @@ inventory: ## Read VM addresses from local-vm-provisioner
 hosts: need-ansible ## Show all VMs and groups
 	@$(BIN)/ansible-inventory $(INVENTORY) --graph
 
-# With ADDRESS, the VM doesn't have to be in an inventory.
+# With ADDRESS, the VM doesn't have to be in an inventory, or on this computer.
 host-key: $(if $(ADDRESS),,need-ansible) need-one-target ## Trust the SSH host key of TARGET (one VM)
 ifdef ADDRESS
 	@[[ "$$ADDRESS" =~ ^[A-Za-z0-9.:-]+$$ && "$$PORT" =~ ^[0-9]*$$ ]] || { echo "ADDRESS or PORT isn't valid." >&2; exit 1; }
-	@python3 scripts/make_host_key.py "$$TARGET" "{\"ansible_host\": \"$$ADDRESS\", \"ansible_port\": $${PORT:-22}}" "$(KNOWN_HOSTS)"
+	@python3 scripts/make_host_key.py "$$TARGET" "{\"ansible_host\": \"$$ADDRESS\", \"ansible_port\": $${PORT:-22}}" "$(KNOWN_HOSTS)" --no-agent
 else
 	@vars=$$($(BIN)/ansible-inventory $(INVENTORY) --host "$$TARGET") && python3 scripts/make_host_key.py "$$TARGET" "$$vars" "$(KNOWN_HOSTS)"
 endif
@@ -111,11 +113,19 @@ podman: need-ansible need-hosts need-target need-key ## Install Podman on TARGET
 k3s: need-ansible need-hosts need-cluster need-key ## Deploy the K3s cluster CLUSTER (not NixOS)
 	@$(PLAYBOOK) --limit "$$CLUSTER" -e "cluster=$$CLUSTER" ansible/playbooks/k3s.yml
 
+kata: TOOLS := kubectl helm
+kata: need-ansible need-tools need-kubeconfig ## Install Kata Containers on K3s cluster CLUSTER
+	@$(PLAYBOOK) -e "cluster=$$CLUSTER" ansible/playbooks/kata.yml
+
+microshift: TOOLS := kubectl
+microshift: need-ansible need-hosts need-tools need-one-target need-key ## Deploy MicroShift on TARGET (not NixOS)
+	@$(PLAYBOOK) --limit "$$TARGET" ansible/playbooks/microshift.yml
+
 vcluster vcluster-remove: TOOLS := kubectl helm
-vcluster: need-ansible need-tools need-kubeconfig need-name ## Deploy vCluster NAME on K3s cluster CLUSTER
+vcluster: need-ansible need-tools need-vclusters need-name ## Deploy vCluster NAME on K3s cluster CLUSTER
 	@$(PLAYBOOK) -e "cluster=$$CLUSTER" $(INSTANCE) ansible/playbooks/vcluster.yml
 
-vcluster-remove: need-ansible need-tools need-kubeconfig need-confirm ## Delete vCluster NAME from CLUSTER
+vcluster-remove: need-ansible need-tools need-vclusters need-confirm ## Delete vCluster NAME from CLUSTER
 	@$(PLAYBOOK) -e "cluster=$$CLUSTER" $(INSTANCE) -e instance_state=absent ansible/playbooks/vcluster.yml
 
 vind: TOOLS := kubectl

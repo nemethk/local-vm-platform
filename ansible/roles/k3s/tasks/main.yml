@@ -1,10 +1,19 @@
-- name: Refuse untested systems
+- name: Refuse other processors
   ansible.builtin.assert:
-    that: >-
-      k3s_allow_untested_os or
-      (ansible_facts['architecture'] == 'x86_64' and not
-      (ansible_facts['os_family'] == 'RedHat' and ansible_facts['distribution_major_version'] == '10'))
-    fail_msg: K3s isn't supported here on Rocky 10 yet, or on processors other than x86_64.
+    that: ansible_facts['architecture'] == 'x86_64'
+    fail_msg: K3s is only set up here on x86_64.
+    quiet: true
+
+- name: Look for MicroShift
+  ansible.builtin.shell: command -v microshift
+  register: k3s_microshift
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to share the VM with MicroShift
+  ansible.builtin.assert:
+    that: k3s_microshift.rc != 0
+    fail_msg: MicroShift is installed. K3s needs another VM, because both use port 6443.
     quiet: true
 
 - name: Look for an active firewall
@@ -21,6 +30,13 @@
       nodes, and all traffic from 10.42.0.0/16 and 10.43.0.0/16. Then set
       k3s_firewall_ready to true for this host.
     quiet: true
+
+# Version 10 moved modules that the network needs to this package. The version must
+# match the running kernel, or the modules can't be loaded.
+- name: Install the extra kernel modules
+  ansible.builtin.dnf:
+    name: "kernel-modules-extra-{{ ansible_facts['kernel'] }}"
+  when: ansible_facts['os_family'] == 'RedHat' and ansible_facts['distribution_major_version'] == '10'
 
 - name: Install the SELinux policy
   ansible.builtin.include_tasks: selinux.yml

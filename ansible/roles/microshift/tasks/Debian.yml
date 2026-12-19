@@ -1,0 +1,83 @@
+- name: Add the signing key of CRI-O
+  ansible.builtin.get_url:
+    url: "{{ microshift_crio_repo }}Release.key"
+    dest: /etc/apt/keyrings/cri-o.asc
+    checksum: "sha256:{{ microshift_crio_key_sha256 }}"
+    mode: "0644"
+
+- name: Add the package repository of CRI-O
+  ansible.builtin.copy:
+    content: |
+      Types: deb
+      URIs: {{ microshift_crio_repo }}
+      Suites: /
+      Signed-By: /etc/apt/keyrings/cri-o.asc
+    dest: /etc/apt/sources.list.d/cri-o.sources
+    mode: "0644"
+
+# Ubuntu 26.04 has an AppArmor profile for its own crun, but CRI-O brings another
+# crun. Without a profile for that one, the router can't send signals to its own
+# processes and keeps using old settings. Containers stay confined by CRI-O.
+- name: Let CRI-O's crun apply AppArmor profiles
+  ansible.builtin.copy:
+    content: |
+      abi <abi/4.0>,
+      include <tunables/global>
+
+      profile crun-crio /usr/libexec/crio/crun flags=(unconfined) {
+        userns,
+        @{exec_path} mr,
+      }
+    dest: /etc/apparmor.d/crun-crio
+    mode: "0644"
+  register: microshift_apparmor
+  when: ansible_facts['distribution'] == 'Ubuntu' and ansible_facts['distribution_major_version'] == '26'
+
+- name: Load the AppArmor profile
+  ansible.builtin.command: apparmor_parser --replace /etc/apparmor.d/crun-crio
+  changed_when: true
+  when: microshift_apparmor is changed
+
+- name: Install CRI-O
+  ansible.builtin.apt:
+    name:
+      - "cri-o={{ microshift_crio_version }}"
+      - crun
+      - containernetworking-plugins
+      - policycoreutils
+    update_cache: true
+    allow_downgrade: true
+    lock_timeout: 300
+  notify: Restart CRI-O
+
+# MicroShift expects the folder that CentOS uses.
+- name: Tell CRI-O where the network plugins are
+  ansible.builtin.copy:
+    content: |
+      [crio.network]
+      plugin_dirs = ["/usr/lib/cni"]
+    dest: /etc/crio/crio.conf.d/14-local-vm-platform.conf
+    mode: "0644"
+  notify: Restart CRI-O
+
+- name: Download crictl
+  ansible.builtin.get_url:
+    url: "{{ microshift_crictl_deb }}"
+    dest: "{{ microshift_files }}/cri-tools.deb"
+    checksum: "sha256:{{ microshift_crictl_sha256 }}"
+    mode: "0644"
+
+# policy_rc_d keeps the packages from starting MicroShift before everything is
+# in place. The version has no underscores in the names of these files.
+- name: Install crictl, MicroShift and its network
+  ansible.builtin.apt:
+    deb: "{{ microshift_files }}/{{ item }}"
+    policy_rc_d: 101
+    lock_timeout: 300
+  loop:
+    - cri-tools.deb
+    - "microshift_{{ microshift_version | replace('_', '') }}-1.el9_amd64.deb"
+    - "microshift-kindnet_{{ microshift_version | replace('_', '') }}-1.el9_amd64.deb"
+  notify:
+    - Restart CRI-O
+    - Restart MicroShift

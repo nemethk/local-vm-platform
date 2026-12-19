@@ -6,14 +6,14 @@ project installs software only on the VMs.
 | Tool | Version | Needed for |
 |---|---|---|
 | Ansible (`ansible-core`) | 2.22.1 | Everything |
-| `kubernetes.core` collection | 7.0.0 | vCluster on K3s |
-| `kubectl` | 1.36.7 | Both kinds of vCluster, and using any cluster from here |
-| Helm | 4.3.3 | vCluster on K3s |
+| `kubernetes.core` collection | 7.0.0 | Kata and vCluster on K3s |
+| `kubectl` | 1.36.7 | Kata, MicroShift, both kinds of vCluster, and using any cluster from here |
+| Helm | 4.3.3 | Kata and vCluster on K3s |
 | vCluster CLI | 0.37.9 | Nothing. Optional, for commands such as `vcluster connect` |
 
-For Docker or Podman, you only need step 1. K3s and vind also need step 3, and vCluster
-on K3s needs steps 3 and 4. Use these versions: `kubectl` matches K3s, and the vCluster
-CLI matches the vClusters.
+For Docker or Podman, you only need step 1. K3s, vind and MicroShift also need step 3, and
+Kata and vCluster on K3s need steps 3 and 4. Use these versions: `kubectl` matches K3s, and
+the vCluster CLI matches the vClusters.
 
 You also need:
 

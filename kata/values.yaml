@@ -1,0 +1,29 @@
+# Settings of the kata-deploy chart, the same for every K3s cluster. The playbook
+# adds the node names and the SELinux setting. Pods use Kata only if they set
+# runtimeClassName: kata-qemu-runtime-rs
+k8sDistribution: k3s
+
+shims:
+  disableAll: true
+  qemu-runtime-rs:
+    enabled: true
+defaultShim:
+  amd64: qemu-runtime-rs
+
+job:
+  # Installing restarts K3s on the node, so do one node at a time.
+  parallelism: 1
+  dispatcherImage:
+    # 0.3.0
+    reference: ghcr.io/kata-containers/k8s-job-dispatcher@sha256:b2540bc9c85d52c4ad96b82d4b2579d2169069f2f77725df50e0278373c1927e
+    tag: ""
+
+# Pinned by digest. Change these together with kata_version in group_vars/all.yml.
+imagePullPolicy: IfNotPresent
+image:
+  # 4.4.0
+  reference: quay.io/kata-containers/kata-deploy@sha256:f72fe199568540ced0bab9f593ba6a758afe0b46c4bb523938881df01d5fb873
+kubectlImage:
+  # The chart uses "latest". Pinned here, so that it can't change by itself.
+  reference: quay.io/kata-containers/kubectl@sha256:97b62837b5c256688ec026e9f08f1461ec6244ab7f96007621556984d7bbde05
+  tag: ""

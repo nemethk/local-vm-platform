@@ -5,9 +5,11 @@
     name: "kernel-modules-extra-{{ ansible_facts['kernel'] }}"
   when: ansible_facts['distribution_major_version'] == '10'
 
+# Docker has a repository for each distribution, such as rocky and centos, all
+# with the same signing key.
 - name: Add Docker's signing key
   ansible.builtin.get_url:
-    url: https://download.docker.com/linux/rocky/gpg
+    url: https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/gpg
     dest: /etc/pki/rpm-gpg/docker.asc
     checksum: "sha256:{{ docker_gpg_sha256['RedHat'] }}"
     mode: "0644"
@@ -20,7 +22,7 @@
   ansible.builtin.yum_repository:
     name: docker-ce-stable
     description: Docker CE Stable
-    baseurl: "https://download.docker.com/linux/rocky/{{ ansible_facts['distribution_major_version'] }}/$basearch/stable"
+    baseurl: "https://download.docker.com/linux/{{ ansible_facts['distribution'] | lower }}/{{ ansible_facts['distribution_major_version'] }}/$basearch/stable"
     gpgcheck: true
     gpgkey: file:///etc/pki/rpm-gpg/docker.asc
 

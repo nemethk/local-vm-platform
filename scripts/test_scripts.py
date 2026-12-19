@@ -1,5 +1,8 @@
 import base64
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -85,6 +88,71 @@ class Vind(unittest.TestCase):
                 re.findall(rf"^{variable}: (\S+)$", ansible, re.MULTILINE)[0],
                 re.findall(rf'{option} = "([^"]+)"', nixos)[0],
             )
+
+
+ROOT = Path(__file__).parent.parent
+ANSIBLE = ROOT / ".venv/bin/ansible-playbook"
+
+
+class MakeChecks(unittest.TestCase):
+    """The checks in the Makefile that run before a deployment."""
+
+    def check(self, target, accepted, **variables):
+        # Without the settings of the "make test" that runs this.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS"))}
+        command = ["make", "-s", target, *(f"{k}={v}" for k, v in variables.items())]
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+        with self.subTest(target, **variables):
+            self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_target(self):
+        for value in ("vm-1", "ubuntu", "vm-1,vm-2"):
+            self.check("need-target", True, TARGET=value)
+        for value in ("", "all", "vm-1,all", "ungrouped", "vm*", "!vm-1", "vm-1;id"):
+            self.check("need-target", False, TARGET=value)
+
+    def test_one_target(self):
+        self.check("need-one-target", True, TARGET="vm-1")
+        self.check("need-one-target", False, TARGET="vm-1,vm-2")
+
+    def test_cluster(self):
+        self.check("need-cluster", True, CLUSTER="k3s_lab")
+        for value in ("", "all", "ubuntu", "centos", "K3S", "a,b"):
+            self.check("need-cluster", False, CLUSTER=value)
+
+    def test_confirm(self):
+        self.check("need-confirm", True, NAME="dev", CONFIRM="dev")
+        self.check("need-confirm", False, NAME="dev")
+        self.check("need-confirm", False, NAME="dev", CONFIRM="test")
+        self.check("need-confirm", False, NAME="", CONFIRM="")
+
+
+@unittest.skipUnless(ANSIBLE.exists(), "Ansible is missing")
+class SingleVm(unittest.TestCase):
+    def test_group_is_refused(self):
+        """Stops before connecting, so the addresses don't have to exist."""
+        inventory = """
+lab:
+  vars: {vind_clusters: [{name: demo, port: 8443}]}
+  hosts: {vm-1: {ansible_host: 192.0.2.1}, vm-2: {ansible_host: 192.0.2.2}}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "hosts.yml"
+            path.write_text(inventory)
+            for playbook, extra in (
+                ("microshift", []),
+                ("vind", ["-e", "instance_name=demo"]),
+                ("vind", ["-e", "instance_name=demo", "-e", "instance_state=absent"]),
+            ):
+                with self.subTest(playbook, extra=extra):
+                    result = subprocess.run(
+                        [ANSIBLE, "-i", path, "--limit", "lab", *extra, ROOT / f"ansible/playbooks/{playbook}.yml"],
+                        env=os.environ | {"ANSIBLE_CONFIG": str(ROOT / "ansible/ansible.cfg")},
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("TARGET must be a single VM, not a group: vm-1, vm-2", result.stdout + result.stderr)
+                    self.assertNotIn("Connect and read", result.stdout)
 
 
 if __name__ == "__main__":

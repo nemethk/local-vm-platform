@@ -1,0 +1,95 @@
+# CRI-O is built for version 9. Version 10 has no package with the network plugins,
+# and moved or split the files that CRI-O reads.
+
+# The network needs modules that version 10 moved to this package. The version must
+# match the running kernel, or the modules can't be loaded.
+- name: Install the extra kernel modules
+  ansible.builtin.dnf:
+    name: "kernel-modules-extra-{{ ansible_facts['kernel'] }}"
+
+- name: Load connection tracking at boot
+  ansible.builtin.copy:
+    content: "nf_conntrack\n"
+    dest: /etc/modules-load.d/50-local-vm-platform.conf
+    mode: "0644"
+  register: microshift_modules
+
+- name: Load connection tracking now
+  ansible.builtin.command: modprobe nf_conntrack
+  changed_when: true
+  when: microshift_modules is changed
+
+- name: Download the network plugins
+  ansible.builtin.get_url:
+    url: "https://github.com/containernetworking/plugins/releases/download/{{ microshift_plugins_version }}/cni-plugins-linux-amd64-{{ microshift_plugins_version }}.tgz"
+    dest: "{{ microshift_files }}/cni-plugins-{{ microshift_plugins_version }}.tgz"
+    checksum: "sha256:{{ microshift_plugins_sha256 }}"
+    mode: "0644"
+
+- name: Create the folder of the network plugins
+  ansible.builtin.file:
+    path: /usr/libexec/cni
+    state: directory
+    mode: "0755"
+
+- name: Install the network plugins
+  ansible.builtin.unarchive:
+    src: "{{ microshift_files }}/cni-plugins-{{ microshift_plugins_version }}.tgz"
+    dest: /usr/libexec/cni
+    remote_src: true
+    owner: root
+    group: root
+  notify: Restart CRI-O
+
+- name: Find the settings for image registries and signatures
+  ansible.builtin.find:
+    paths:
+      - /usr/share/containers/registries.conf.d
+      - /usr/share/containers/registries.d
+    patterns: ["*.conf", "*.yaml"]
+  register: microshift_registry_files
+
+- name: Create the folders for those settings
+  ansible.builtin.file:
+    path: "/etc/containers/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [registries.conf.d, registries.d]
+
+- name: Copy the image settings to where CRI-O reads them
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ item | replace('/usr/share/', '/etc/') }}"
+    remote_src: true
+    force: false
+    mode: "0644"
+  loop: >-
+    {{ ['/usr/share/containers/policy.json', '/usr/share/containers/registries.conf']
+       + (microshift_registry_files.files | map(attribute='path') | sort) }}
+  notify: Restart CRI-O
+
+- name: Give CRI-O its own storage settings
+  ansible.builtin.copy:
+    content: |
+      [storage]
+      driver = "overlay"
+      runroot = "/run/containers/storage"
+      graphroot = "/var/lib/containers/storage"
+    dest: /etc/crio/storage.conf
+    mode: "0644"
+  notify: Restart CRI-O
+
+- name: Create the folder for settings of the CRI-O service
+  ansible.builtin.file:
+    path: /etc/systemd/system/crio.service.d
+    state: directory
+    mode: "0755"
+
+- name: Make CRI-O use its own storage settings
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      Environment=CONTAINERS_STORAGE_CONF=/etc/crio/storage.conf
+    dest: /etc/systemd/system/crio.service.d/50-local-vm-platform.conf
+    mode: "0644"
+  notify: Restart CRI-O

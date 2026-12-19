@@ -7,11 +7,13 @@ Updating, rebuilding, removing and solving problems.
 Change the version, then run the same deployment command again. Podman has no version
 setting: it comes with the system's packages.
 
-| | Ubuntu, Debian, Rocky | NixOS |
+| | Ubuntu, Debian, Rocky, CentOS | NixOS |
 |---|---|---|
 | Docker | `docker_version` in `ansible/roles/docker/defaults/main.yml` | `make nixos-lock` |
 | Podman | On the VM: `sudo apt update && sudo apt install --only-upgrade podman`, or `sudo dnf upgrade podman` | `make nixos-lock` |
 | K3s | `k3s_version` and `k3s_sha256` in `ansible/roles/k3s/defaults/main.yml` | `make nixos-lock`; for a new minor version also `k3s_1_36` in `nixos/modules/k3s.nix` |
+| Kata Containers | `kata_version` and `kata_chart_sha256` in `group_vars/all.yml`, and the image digests in `kata/values.yaml`. Updating hasn't been tested | The same |
+| MicroShift | The versions and checksums in `ansible/roles/microshift/defaults/main.yml`. Updating hasn't been tested: rebuilding the VM is safer | Not available |
 | vCluster on K3s | `vcluster_version` and `vcluster_cli_sha256` in `group_vars/all.yml` | The same |
 | vCluster in Docker | The same two settings | `version` and `sha256` in `nixos/modules/vind.nix` |
 
@@ -26,14 +28,15 @@ setting: it comes with the system's packages.
 - **NixOS:** restore the old `nixos/flake.lock` from Git and deploy again.
 - **K3s:** Kubernetes doesn't support going back to an older minor version. Rebuild the
   cluster instead.
-- **vCluster:** delete it and create it again with the old version.
+- **vCluster:** delete it, on K3s including its namespace, and create it again with the old
+  version.
 
 ## Remove
 
-To remove Docker, Podman or K3s, rebuild the VM. On NixOS, you can remove Podman by
-deleting its settings and deploying again.
+To remove Docker, Podman, K3s, Kata Containers or MicroShift, rebuild the VM. On NixOS, you
+can remove Podman by deleting its settings and deploying again.
 
-A vCluster can be deleted on its own. **This deletes everything in it**, so it needs
+A vCluster can be deleted on its own. **Everything that runs in it is deleted**, so it needs
 `CONFIRM`:
 
 ```bash
@@ -43,11 +46,14 @@ make nixos-vind-remove TARGET=vm-1 NAME=demo CONFIRM=demo          # in Docker o
 ```
 
 Do this before you delete its definition. On NixOS, `make nixos` creates it again until
-the definition is gone. On K3s, its namespace and storage volume may remain. To check (on
-NixOS, the kubeconfig has the server's name, such as `vm-1.yaml`):
+the definition is gone.
+
+On K3s, its namespace and storage volume remain, with the vCluster's data. A new vCluster with
+the same name would use that volume again. **To delete the data as well**, delete the namespace
+(on NixOS, the kubeconfig has the server's name, such as `vm-1.yaml`):
 
 ```bash
-kubectl --kubeconfig .cache/kubeconfig/k3s_lab.yaml get pvc -A
+kubectl --kubeconfig .cache/kubeconfig/k3s_lab.yaml delete namespace vcluster-dev
 ```
 
 ## Rebuild a K3s node
@@ -71,8 +77,8 @@ are lost: rebuild the agents as well and deploy everything again.
 Connections to unknown or changed host keys are refused. `make host-key` reads
 the key through the QEMU guest agent, so it doesn't rely on the network.
 
-Where the agent isn't available or refuses, such as on VMs on another computer,
-it asks for the fingerprint instead. Get it from the VM's own console.
+Where the agent isn't available or refuses, and always with `ADDRESS=`, it asks for the
+fingerprint instead. Get it from the VM's own console.
 
 After a VM is rebuilt it has a new key: run `make host-key` again. If a key
 changes and you didn't rebuild the VM, find out why first.
@@ -87,11 +93,14 @@ changes and you didn't rebuild the VM, find out why first.
 | `needs an operating system group` | Add the VM to `hosts.yml`, run `make inventory` |
 | `skipped: stopped or no address yet` | Start the VM, then run `make inventory` |
 | `has no range in /etc/subuid` (Podman) | Add a range for that user with `usermod`, as the message says |
-| `A firewall is active` | Open the listed ports, then set `k3s_firewall_ready: true` |
+| `A firewall is active` | Open the listed ports, then set `k3s_firewall_ready: true`, or `microshift_firewall_ready: true` for MicroShift |
+| `kernel-modules-extra` can't be found (Rocky 10, CentOS 10) | The package for the running kernel is gone. Run `sudo dnf upgrade` on the VM, restart it and deploy again |
+| MicroShift doesn't start | On the VM: `sudo journalctl -u microshift -u crio -n 100` |
 | `The new configuration failed` (NixOS) | Restart the VM to go back, then fix the configuration |
 | `lacks a signature by a trusted key` (NixOS) | The SSH user must be in `nix.settings.trusted-users` on the VM. VMs from the provisioner have this |
 | `Gave up waiting for` (NixOS) | Read the error below it. For K3s, run `sudo journalctl -u k3s` on the VM |
 | `Docker isn't running on this VM` (vind) | Run `sudo systemctl status docker` on the VM |
+| `Check that every node has Kata` fails | An earlier installation failed, or a node was rebuilt, and Helm sees nothing to change. Run `helm --kubeconfig .cache/kubeconfig/<cluster>.yaml -n kube-system uninstall kata-deploy`, then `make kata` again |
 | An agent never becomes ready after its VM was rebuilt | See [Rebuild a K3s node](#rebuild-a-k3s-node) |
 | `was not completely created` (vind) | `make vind-remove`, then `make vind` again. On NixOS, `make nixos-vind-remove`, then `make nixos` |
 

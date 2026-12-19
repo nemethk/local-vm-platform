@@ -1,0 +1,16 @@
+# They run in this order, whatever notified them.
+- name: Apply the kernel settings
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/99-microshift.conf
+  changed_when: true
+
+- name: Restart CRI-O
+  ansible.builtin.systemd_service:
+    name: crio
+    state: restarted
+    daemon_reload: true
+
+- name: Restart MicroShift
+  ansible.builtin.systemd_service:
+    name: microshift
+    state: restarted
+    daemon_reload: true

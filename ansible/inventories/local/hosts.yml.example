@@ -23,6 +23,8 @@ all:
       hosts: {}
     rocky:
       hosts: {}
+    centos:
+      hosts: {}
 
     # K3s clusters. Each group is one cluster, named with letters, digits and
     # underscores. It needs exactly one server.

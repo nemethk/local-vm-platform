@@ -14,9 +14,8 @@ k3s_node_ip: "{{ ansible_facts['default_ipv4']['address'] }}"
 # Set to true after opening the K3s ports yourself in an active firewall.
 k3s_firewall_ready: false
 
-# Rocky 10 has no stable K3s SELinux policy yet.
-k3s_allow_untested_os: false
-
+# Built for version 9. K3s's own installer uses it on version 10 as well, because
+# there is no stable package for that yet.
 k3s_selinux_rpm: https://rpm.rancher.io/k3s/stable/common/centos/9/noarch/k3s-selinux-1.6-1.el9.noarch.rpm
 k3s_selinux_rpm_sha256: 23d0095a766b89317d2bdbe8773825987db7221e48743417930a994ca1096793
 k3s_selinux_key_sha256: 7d2415f7fc532c365c8874bfad966566daaa0d04a9a5ba14d1db6080a9c12629

@@ -5,6 +5,9 @@
   hosts: all
   gather_facts: false
   tasks:
+    - name: Require a single VM
+      ansible.builtin.include_tasks: tasks/single_vm.yml
+
     - name: Require the vCluster and its own port
       ansible.builtin.assert:
         that:

@@ -5,3 +5,8 @@ kubeconfig_dir: "{{ project_root }}/.cache/kubeconfig"
 # vcluster-linux-amd64 of the same release. NixOS: also change nixos/modules/vind.nix.
 vcluster_version: 0.37.9
 vcluster_cli_sha256: b3c6bf94daf5de6601aaed93e9be5eba9e315de5a918a983453156846c074708
+
+# Kata Containers on K3s. The checksum belongs to kata-deploy-<version>.tgz on the
+# release page. Also update the image digests in kata/values.yaml.
+kata_version: 4.4.0
+kata_chart_sha256: eab4e1e75c344d828c932309607014248688fd2e3b76c8e1a57701a93af2d637

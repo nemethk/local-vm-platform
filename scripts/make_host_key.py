@@ -65,7 +65,7 @@ def key_from_network(address, port):
     if not lines:
         sys.exit(f"No SSH host key received from {address} port {port}.")
     key = parse_key(lines[0].split(maxsplit=1)[1])
-    print("The guest agent can't be used for this VM. Get the fingerprint from the VM")
+    print("The guest agent isn't used for this VM. Get the fingerprint from the VM")
     print("without using the network, for example on its console:")
     print(f"  ssh-keygen -lf {KEY_FILE}")
     try:
@@ -91,6 +91,8 @@ def main():
     parser.add_argument("name")
     parser.add_argument("variables", help="output of ansible-inventory --host")
     parser.add_argument("known_hosts", type=Path)
+    parser.add_argument("--no-agent", action="store_true",
+                        help="don't ask a local VM: one with this name may be another VM")
     args = parser.parse_args()
 
     variables = json.loads(args.variables)
@@ -100,7 +102,7 @@ def main():
     port = int(variables.get("ansible_port", 22))
     host = address if port == 22 else f"[{address}]:{port}"
 
-    key = key_from_agent(args.name)
+    key = None if args.no_agent else key_from_agent(args.name)
     source = "guest agent"
     if key is None:
         key, source = key_from_network(address, port), "confirmed by you"

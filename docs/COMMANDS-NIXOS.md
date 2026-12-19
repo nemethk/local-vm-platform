@@ -19,10 +19,20 @@ it. Ansible doesn't configure NixOS: don't add these VMs to `hosts.yml`, and don
 ## For every new or recreated VM
 
 **1.** For a new VM, add it to `vms` in
-`../local-vm-provisioner/stacks/vms/terraform.tfvars`, with a free address:
+`../local-vm-provisioner/stacks/vms/terraform.tfvars`. Choose its size first: **changing
+`disk_gb` or `ip` later erases the VM's disk.** These sizes are a good start:
+
+| For | `cpu` | `memory_gb` | `disk_gb` |
+|---|---|---|---|
+| Docker or Podman | 2 | 2 | 20 |
+| K3s, each node | 2 | 2, or 4 on a server with vClusters | 20 |
+| K3s with Kata | 4 | 4 | 40 |
+| vCluster in Docker | 4 | 4 | 40 |
+
+Use a free address:
 
 ```hcl
-  vm-1 = { image = "nixos2611", ip = "192.168.150.21", cpu = 4, memory_gb = 4 }
+  vm-1 = { image = "nixos2611", ip = "192.168.150.21", cpu = 4, memory_gb = 4, disk_gb = 40 }
 ```
 
 Create it. Read the plan first: it must not replace or destroy VMs you want to keep.
@@ -55,8 +65,8 @@ For a recreated K3s node, first see
 
 ## Deploy
 
-Every part below uses the same command. It deploys the VM's whole file and tests
-everything enabled in it:
+Every part below uses the same command. It deploys the VM's whole file and tests everything
+enabled in it. Kata and vCluster on K3s need a second command after it:
 
 ```bash
 make nixos TARGET=vm-1
@@ -84,7 +94,30 @@ and back in. It gives the user root access to the VM.
   lab.docker.users = [ "your-username" ];
 ```
 
-## 2. K3s, one node
+## 2. Podman
+
+Best on a VM of its own: sharing one with K3s hasn't been tested. Remove
+`lab.docker.enable`, which the example turns on, and add your user on the VM:
+
+```nix
+  lab.podman.enable = true;
+  lab.podman.users = [ "your-username" ];
+```
+
+```bash
+make nixos TARGET=vm-1
+```
+
+Then, on the VM, without `sudo`:
+
+```bash
+podman run --rm docker.io/library/hello-world:linux
+```
+
+Don't add your user to `users.users` in NixOS: it would lose `sudo`, and be deleted once
+you remove it from there.
+
+## 3. K3s, one node
 
 Remove `lab.docker.enable`, which the example turns on, and add:
 
@@ -102,9 +135,9 @@ kubectl --kubeconfig .cache/kubeconfig/vm-1.yaml get nodes
 
 Expected: one node, `Ready`. The cluster has the name of its server.
 
-## 3. K3s, one server and one worker
+## 4. K3s, one server and one worker
 
-Deploy the server first, as in part 2. Prepare `vm-2` as well, with its own address. In
+Deploy the server first, as in part 3. Prepare `vm-2` as well, with its own address. In
 `nixos/hosts/vm-2/default.nix`, remove `lab.docker.enable` and add the server's address:
 
 ```nix
@@ -122,7 +155,45 @@ kubectl --kubeconfig .cache/kubeconfig/vm-1.yaml get nodes
 
 Expected: two nodes, both `Ready`. The worker gets the server's token automatically.
 
-## 4. vCluster in Docker (vind)
+## 5. Kata Containers on K3s
+
+Needs a K3s server from part 3, Helm, and a VM with nested virtualization:
+`test -e /dev/kvm && echo ok` must print `ok` on it. Add this next to `lab.k3s`, on agents
+too:
+
+```nix
+  lab.kata.enable = true;
+```
+
+Deploy that first, then install Kata. The cluster has the name of its server. **This
+restarts K3s on every node:**
+
+```bash
+make nixos TARGET=vm-1
+make kata CLUSTER=vm-1
+```
+
+A pod uses Kata only if it sets `runtimeClassName: kata-qemu-runtime-rs`.
+
+## 6. vCluster on K3s
+
+Needs a K3s server from part 3, and Helm. The K3s cluster has the name of its server, so define
+the vClusters in `vcluster/clusters/vm-1.yaml`. Each one needs its own port, from 30000 to
+32767:
+
+```yaml
+- name: dev
+  node_port: 30443
+```
+
+```bash
+make vcluster CLUSTER=vm-1 NAME=dev
+kubectl --kubeconfig .cache/kubeconfig/vm-1-dev.yaml get namespaces
+```
+
+Expected: the namespaces of the new vCluster, such as `default` and `kube-system`.
+
+## 7. vCluster in Docker (vind)
 
 This installs Docker too. Every vCluster needs its own port:
 
@@ -139,12 +210,12 @@ kubectl --kubeconfig .cache/kubeconfig/vm-1-demo.yaml get nodes
 
 Expected: one node, `Ready`.
 
-## 5. vind with multiple nodes
+## 8. vind with multiple nodes
 
 The control plane is already a node, so two workers make three nodes. The workers are
 containers on the same VM: don't create folders for them.
 
-If `demo` from part 4 exists, remove it first. **This deletes everything in it:**
+If `demo` from part 7 exists, remove it first. **This deletes everything in it:**
 
 ```bash
 make nixos-vind-remove TARGET=vm-1 NAME=demo CONFIRM=demo
@@ -177,33 +248,8 @@ kubectl --kubeconfig .cache/kubeconfig/vm-1-demo.yaml get nodes
 
 Expected: three nodes, all `Ready`.
 
-## 6. Podman
-
-Best on a VM of its own: sharing one with K3s hasn't been tested. Remove
-`lab.docker.enable`, which the example turns on, and add your user on the VM:
-
-```nix
-  lab.podman.enable = true;
-  lab.podman.users = [ "your-username" ];
-```
-
-```bash
-make nixos TARGET=vm-1
-```
-
-Then, on the VM, without `sudo`:
-
-```bash
-podman run --rm docker.io/library/hello-world:linux
-```
-
-Don't add your user to `users.users` in NixOS: it would lose `sudo`, and be deleted once
-you remove it from there.
-
 ## More
 
-- **vCluster on K3s:** see [DEPLOYMENT.md](DEPLOYMENT.md#vcluster-on-k3s). Use the
-  server's name as the cluster, such as `CLUSTER=vm-1`.
 - **VMs that aren't from the provisioner:** skip `make inventory` and add the address to
   both commands:
 

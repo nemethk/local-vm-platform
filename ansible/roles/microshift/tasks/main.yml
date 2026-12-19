@@ -1,0 +1,103 @@
+- name: Refuse unsupported systems
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['architecture'] == 'x86_64'
+      - >-
+        ansible_facts['distribution'] ~ ' ' ~ ansible_facts['distribution_major_version']
+        in ['Ubuntu 24', 'Ubuntu 26', 'Debian 13', 'CentOS 9', 'CentOS 10', 'Rocky 9', 'Rocky 10']
+    fail_msg: MicroShift is only set up here on Ubuntu, Debian, Rocky Linux and CentOS Stream, on x86_64.
+    quiet: true
+
+# One name at a time: on Ubuntu and Debian, sh ignores a second one.
+- name: Look for K3s and Docker
+  ansible.builtin.shell: command -v k3s || command -v dockerd || test -e /usr/local/bin/k3s
+  register: microshift_conflict
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to share the VM with K3s or Docker
+  ansible.builtin.assert:
+    that: microshift_conflict.rc != 0
+    fail_msg: K3s or Docker is installed. MicroShift needs a VM of its own.
+    quiet: true
+
+- name: Look for an active firewall
+  ansible.builtin.shell: ufw status 2>/dev/null | grep -q 'Status. active' || systemctl is-active --quiet firewalld
+  register: microshift_firewall
+  changed_when: false
+  failed_when: false
+
+- name: Refuse to continue behind an unprepared firewall
+  ansible.builtin.assert:
+    that: microshift_firewall.rc != 0 or microshift_firewall_ready
+    fail_msg: >-
+      A firewall is active. Allow TCP 80, 443 and 6443, and all traffic from
+      10.42.0.0/16 and 169.254.169.1. Then set microshift_firewall_ready to true
+      for this host.
+    quiet: true
+
+- name: Raise the limits for watching files
+  ansible.builtin.copy:
+    content: |
+      fs.inotify.max_user_watches = 524288
+      fs.inotify.max_user_instances = 16384
+    dest: /etc/sysctl.d/99-microshift.conf
+    mode: "0644"
+  notify: Apply the kernel settings
+
+- name: Create the MicroShift folders
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - /etc/microshift/config.d
+    - "{{ microshift_files }}"
+
+# Before the installation, so MicroShift never starts with its default settings.
+- name: Configure MicroShift
+  ansible.builtin.copy:
+    content: "{{ microshift_config | combine(microshift_extra_config, recursive=true) | to_nice_yaml }}"
+    dest: /etc/microshift/config.d/50-local-vm-platform.yaml
+    mode: "0644"
+  vars:
+    microshift_config:
+      apiServer:
+        subjectAltNames: ["{{ ansible_host }}"]
+      # No persistent volumes: they need an LVM volume group.
+      storage:
+        driver: none
+      # Otherwise it sends usage data to Red Hat.
+      telemetry:
+        status: Disabled
+  notify: Restart MicroShift
+
+- name: Download MicroShift
+  ansible.builtin.get_url:
+    url: "https://github.com/microshift-io/microshift/releases/download/{{ microshift_version }}/{{ microshift_archive }}"
+    dest: "{{ microshift_files }}/{{ microshift_archive }}"
+    checksum: "sha256:{{ microshift_sha256[ansible_facts['os_family']] }}"
+    mode: "0644"
+
+- name: Unpack MicroShift
+  ansible.builtin.unarchive:
+    src: "{{ microshift_files }}/{{ microshift_archive }}"
+    dest: "{{ microshift_files }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ microshift_files }}/{{ {'Debian': 'dependencies.txt', 'RedHat': 'repodata/repomd.xml'}[ansible_facts['os_family']] }}"
+
+- name: Install MicroShift and CRI-O
+  ansible.builtin.include_tasks: "{{ ansible_facts['os_family'] }}.yml"
+
+# The handlers also start a new installation, so it starts only once.
+- name: Apply configuration changes now
+  ansible.builtin.meta: flush_handlers
+
+- name: Start CRI-O and MicroShift now and at boot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+  loop: [crio, microshift]

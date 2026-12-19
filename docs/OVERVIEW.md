@@ -1,6 +1,6 @@
 # Overview
 
-Important files, supported systems and scripts. For the commands, see
+Important files and scripts. For the commands, see
 [COMMANDS-ANSIBLE.md](COMMANDS-ANSIBLE.md). "vind" is short for vCluster in Docker.
 
 ## Important files
@@ -12,6 +12,7 @@ Important files, supported systems and scripts. For the commands, see
 | `.cache/inventory/local.json` | Addresses and users, from `make inventory` | No |
 | `ansible/inventories/local/group_vars/` | Settings shared by a group of VMs | Yes |
 | `ansible/roles/*/defaults/` | Default settings and versions | Yes |
+| `kata/values.yaml` | Settings of Kata Containers on K3s | Yes |
 | `vcluster/values.yaml` | Settings of every vCluster on K3s | Yes |
 | `vcluster/clusters/` | Which vClusters run on each K3s cluster | Yes |
 | `nixos/hosts/<name>/` | Configuration of one NixOS VM | Only the example, `nixos-01` |
@@ -22,15 +23,7 @@ Important files, supported systems and scripts. For the commands, see
 
 ## What each system can run
 
-| | Docker | Podman | K3s | vCluster on K3s | vCluster in Docker |
-|---|---|---|---|---|---|
-| Ubuntu 24.04 and 26.04, Debian 13, Rocky 9 | Yes | Yes | Yes | Yes | Yes |
-| Rocky 10 | Yes | Yes | Not yet | Not yet | Yes |
-| NixOS 26.11 | Yes | Yes | Yes | Yes | Yes |
-
-K3s on Rocky 10 has to wait for a stable SELinux policy.
-
-"Yes" means that the code supports it. The README says what has been tested.
+See the [support matrix](SUPPORT_MATRIX.md).
 
 ## Helper scripts
 
@@ -44,6 +37,7 @@ All are in `scripts/`. You don't run them yourself: `make` and the playbooks do.
 | `nixos_vind_values.py` | Prepares the vCluster in Docker settings for NixOS | `nixos_manager.sh` |
 | `vind_manager.sh` | Creates, upgrades or removes a vCluster in Docker; runs on the VM | `make vind`, `make nixos` |
 | `k8s_smoke_test.sh` | Runs a test workload in a cluster | Every Kubernetes deployment |
-| `test_scripts.py` | Tests the Python scripts | `make test` |
+| `kata_smoke_test.sh` | Checks on every node that a Kata pod runs in its own VM | `make kata` |
+| `test_scripts.py` | Tests the Python scripts, and the checks on `TARGET`, `CLUSTER` and `CONFIRM` | `make test` |
 
 Shell scripts mainly run other commands. Python scripts read, check or change data.

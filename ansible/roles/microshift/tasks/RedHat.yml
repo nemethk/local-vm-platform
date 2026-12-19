@@ -1,0 +1,48 @@
+- name: Download Red Hat's signing key
+  ansible.builtin.get_url:
+    url: "{{ microshift_mirror_key }}"
+    dest: /etc/pki/rpm-gpg/redhat-release-2.asc
+    checksum: "sha256:{{ microshift_mirror_key_sha256 }}"
+    mode: "0644"
+
+- name: Trust Red Hat's signing key
+  ansible.builtin.rpm_key:
+    key: /etc/pki/rpm-gpg/redhat-release-2.asc
+
+# Only these packages, so it never replaces any of the system's own.
+- name: Add the OpenShift mirror
+  ansible.builtin.yum_repository:
+    name: microshift-mirror
+    description: OpenShift dependencies of MicroShift
+    baseurl: "{{ microshift_mirror }}"
+    includepkgs: [cri-o, cri-tools, openshift-clients]
+    gpgcheck: true
+    gpgkey: file:///etc/pki/rpm-gpg/redhat-release-2.asc
+
+# These packages aren't signed. The checksum of the download covers them.
+- name: Add the downloaded MicroShift packages
+  ansible.builtin.yum_repository:
+    name: microshift-local
+    description: Downloaded MicroShift packages
+    baseurl: "file://{{ microshift_files }}"
+    gpgcheck: false
+
+- name: Install the network plugins
+  ansible.builtin.dnf:
+    name: containernetworking-plugins
+  when: ansible_facts['distribution_major_version'] == '9'
+
+# Without weak dependencies, or a second network plugin is installed.
+- name: Install MicroShift, CRI-O and the network
+  ansible.builtin.dnf:
+    name:
+      - "microshift-{{ microshift_version }}"
+      - "microshift-kindnet-{{ microshift_version }}"
+    install_weak_deps: false
+  notify:
+    - Restart CRI-O
+    - Restart MicroShift
+
+- name: Prepare version 10
+  ansible.builtin.include_tasks: RedHat-10.yml
+  when: ansible_facts['distribution_major_version'] == '10'
